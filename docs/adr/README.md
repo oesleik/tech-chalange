@@ -15,6 +15,12 @@
 - [ADR 012 - HPA (Horizontal Pod Autoscaler) no EKS](012-hpa.md)
 - [ADR 013 - Divisão em quatro repositórios com contrato via SSM](013-divisao-repositorios.md)
 
+## Propostas
+
+- [ADR 014 - Divisão em quatro microserviços](014-divisao-microservicos.md)
+- [ADR 015 - Saga coreografada e compensação](015-saga-coreografada.md)
+- [ADR 016 - Mensageria com SNS e SQS](016-mensageria-sns-sqs.md)
+
 ## RFCs relacionados
 
 - [RFC-001 - Plataforma de nuvem AWS](../rfc/001-plataforma-nuvem.md)
