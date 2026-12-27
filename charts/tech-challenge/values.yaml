@@ -19,6 +19,19 @@ php:
     cpuAverageUtilization: 70
     memoryAverageUtilization: 80
 
+worker:
+  replicaCount: 1
+  resources:
+    requests:
+      memory: "64Mi"
+      cpu: "20m"
+    limits:
+      memory: "192Mi"
+      cpu: "100m"
+
+# Mesmo nome de k8s_service_account no Terraform.
+serviceAccount: app
+
 nginx:
   image: nginx:alpine
   replicaCount: 2
@@ -48,6 +61,10 @@ config:
   DB_USERNAME: "app_user"
   APP_ENV: "production"
   APP_URL: "http://localhost"
+  AWS_REGION: "us-east-1"
+  # Sobrescritos no deploy com os outputs do Terraform deste repositório.
+  SNS_TOPIC_ARN: "SET_BY_DEPLOY_WORKFLOW"
+  SQS_QUEUE_URL: "SET_BY_DEPLOY_WORKFLOW"
   JWT_TTL: "3600"
   JWT_ISSUER: "tech-challenge-api"
   OS_EMAIL_ACTION_TOKEN_TTL: "3600"

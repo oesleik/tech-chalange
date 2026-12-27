@@ -1,7 +1,7 @@
 name: Deploy
 
 # Manual only. Terceiro da cadeia: infra-k8s -> infra-db -> app -> lambda.
-# A infraestrutura (EKS, ECR, RDS) vem dos repositórios de infra; aqui só imagem, Helm e migrations.
+# A infraestrutura (EKS, ECR, RDS, tópicos SNS) vem dos repositórios de infra; aqui a fila SQS, imagem, Helm e migrations.
 on:
   workflow_dispatch:
 
@@ -16,6 +16,9 @@ permissions:
 env:
   AWS_REGION: us-east-1
   SSM_PREFIX: /tech-challenge
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_STATE_KEY: tech-challenge/app.tfstate
   K8S_NAMESPACE: tech-challenge
 
 jobs:
@@ -34,8 +37,10 @@ jobs:
             exit 1
           fi
 
-      - name: Require secrets
+      - name: Require secrets and variables
         env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          TF_STATE_LOCK_TABLE: ${{ vars.TF_STATE_LOCK_TABLE }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           DB_ROOT_PASSWORD: ${{ secrets.DB_ROOT_PASSWORD }}
           LAMBDA_DB_PASSWORD: ${{ secrets.LAMBDA_DB_PASSWORD }}
@@ -45,9 +50,9 @@ jobs:
         run: |
           set -eu
           missing=0
-          for name in DB_PASSWORD DB_ROOT_PASSWORD LAMBDA_DB_PASSWORD JWT_SECRET OS_EMAIL_ACTION_TOKEN_SECRET NEW_RELIC_LICENSE_KEY; do
+          for name in TF_STATE_BUCKET TF_STATE_LOCK_TABLE DB_PASSWORD DB_ROOT_PASSWORD LAMBDA_DB_PASSWORD JWT_SECRET OS_EMAIL_ACTION_TOKEN_SECRET NEW_RELIC_LICENSE_KEY; do
             if [ -z "${!name}" ]; then
-              echo "::error::Secret ausente: ${name}. Defina em Settings > Secrets and variables > Actions (README.md)."
+              echo "::error::${name} ausente. Defina em Settings > Secrets and variables > Actions (README.md)."
               missing=1
             fi
           done
@@ -75,10 +80,34 @@ jobs:
           }
           read_param eks/cluster_name      CLUSTER_NAME tech-challenge-infra-k8s
           read_param ecr/php_repository_url ECR_URI     tech-challenge-infra-k8s
+          read_param sns/os_topic_arn      OS_TOPIC_ARN tech-challenge-infra-k8s
+          read_param sns/execucao_topic_arn EXECUCAO_TOPIC_ARN tech-challenge-infra-k8s
           read_param apigw/invoke_url      API_URL      tech-challenge-infra-k8s
           read_param db/address            DB_HOST      tech-challenge-infra-db
           read_param db/name               DB_DATABASE  tech-challenge-infra-db
           exit "$missing"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      # Fila, DLQ, assinatura e role dos pods. Antes do Helm, porque o pod só recebe as
+      # credenciais se a associação da service account já existir.
+      - name: Terraform apply
+        working-directory: terraform
+        run: |
+          set -eu
+          terraform init \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=${TF_STATE_KEY}" \
+            -backend-config="region=${AWS_REGION}" \
+            -backend-config="dynamodb_table=${{ vars.TF_STATE_LOCK_TABLE }}" \
+            -backend-config="encrypt=true"
+          terraform apply -auto-approve -var-file=env/aws.tfvars -no-color
+          echo "SNS_TOPIC_ARN=$(terraform output -raw topic_arn)" >> "$GITHUB_ENV"
+          echo "SQS_QUEUE_URL=$(terraform output -raw queue_url)" >> "$GITHUB_ENV"
 
       - name: Setup kubectl
         uses: azure/setup-kubectl@v4
@@ -152,6 +181,8 @@ jobs:
             --set "php.image=${ECR_URI}:${GITHUB_SHA}" \
             --set-string "config.DB_HOST=${DB_HOST}" \
             --set-string "config.DB_DATABASE=${DB_DATABASE}" \
+            --set-string "config.SNS_TOPIC_ARN=${SNS_TOPIC_ARN}" \
+            --set-string "config.SQS_QUEUE_URL=${SQS_QUEUE_URL}" \
             --timeout 10m
 
       - name: Wait for RDS setup job and PHP
@@ -162,9 +193,12 @@ jobs:
       - name: Run database migrations
         run: kubectl exec --namespace "${K8S_NAMESPACE}" deploy/php -- php src/cmd/migrations/migrate.php
 
-      - name: Verify Nginx after migrations
+      - name: Verify Nginx and worker after migrations
         run: |
           kubectl rollout status deployment/nginx \
+            --namespace "${K8S_NAMESPACE}" \
+            --timeout=180s
+          kubectl rollout status deployment/worker \
             --namespace "${K8S_NAMESPACE}" \
             --timeout=180s
 

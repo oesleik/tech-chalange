@@ -1,0 +1,48 @@
+# Consome a fila SQS do serviço. Se falhar por erro de banco, o processo encerra e o Kubernetes sobe outro.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels:
+    app: worker
+    {{- include "tech-challenge.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicaCount }}
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      # Tempo para terminar o long polling (20s) e o evento em andamento.
+      terminationGracePeriodSeconds: 45
+      serviceAccountName: {{ .Values.serviceAccount }}
+      containers:
+        - name: worker
+          image: {{ .Values.php.image }}
+          imagePullPolicy: {{ .Values.php.imagePullPolicy }}
+          command: ["docker-php-newrelic-entrypoint", "php", "src/cmd/worker.php"]
+          # envFrom injeta todas as variaveis do ConfigMap e Secret de uma vez
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-secrets
+          env:
+            - name: NEW_RELIC_ENABLED
+              value: {{ .Values.newrelic.enabled | ternary "true" "false" | quote }}
+            - name: NEW_RELIC_APP_NAME
+              value: {{ .Values.newrelic.appName | quote }}
+            - name: NEW_RELIC_LOG_FORWARDING
+              value: {{ .Values.newrelic.logForwarding | ternary "true" "false" | quote }}
+            {{- if .Values.newrelic.enabled }}
+            - name: NEW_RELIC_LICENSE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.newrelic.existingSecret }}
+                  key: {{ .Values.newrelic.secretKey }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}

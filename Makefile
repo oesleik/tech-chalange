@@ -57,6 +57,9 @@ logs: ## Visualizar todos os logs do container
 logs-php: ## Visualizar os logs de PHP
 	docker compose logs -f php
 
+logs-worker: ## Visualizar os logs do worker de eventos
+	docker compose logs -f worker
+
 logs-nginx: ## Visualizar os logs do nginx
 	docker compose logs -f nginx
 

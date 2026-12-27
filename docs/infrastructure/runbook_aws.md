@@ -75,12 +75,12 @@ O Terraform espera a coluna **`LockID`** (é o nome padrão). Não use outro nom
 
 ## OIDC GitHub Actions (role única)
 
-Pré-requisito: AWS CLI autenticado **na sua máquina** com permissão de IAM. Ajuste `GH_OWNER` e os nomes dos repositórios se forem outros.
+Pré-requisito: AWS CLI autenticado **na sua máquina** com permissão de IAM, e `gh` autenticado. Ajuste `GH_OWNER` e os nomes dos repositórios se forem outros.
 
 ```bash
 export ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 export GH_OWNER=oesleik
-export GH_REPOS="tech-challenge-infra-k8s tech-challenge-infra-db tech-chalange tech-challenge-lambda"
+export GH_REPOS="tech-challenge-infra-k8s tech-challenge-infra-db tech-chalange tech-challenge-lambda tech-challenge-execucao"
 export STATE_BUCKET="tech-challenge-${ACCOUNT_ID}-tfstate"
 export OIDC_PROVIDER_ARN="arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
 ```
@@ -108,8 +108,12 @@ A policy cobre o HCL atual (VPC, IAM de EKS/Lambda, EKS, ECR, API Gateway/NLB, R
 WORKFLOW_REFS="$(for r in $GH_REPOS; do for w in deploy destroy; do
   printf '"%s/%s/.github/workflows/%s.yml@refs/heads/master",' "$GH_OWNER" "$r" "$w"
 done; done | sed 's/,$//')"
+# Repositórios novos usam IDs no sub (repo:dono@id/nome@id), então o prefixo vem do GitHub.
+# Todos os repositórios de GH_REPOS precisam existir antes.
 SUBS="$(for r in $GH_REPOS; do
-  printf '"repo:%s/%s:ref:refs/heads/master",' "$GH_OWNER" "$r"
+  prefixo="$(gh api "repos/$GH_OWNER/$r/actions/oidc/customization/sub" --jq .sub_claim_prefix)" \
+    || { echo "Repositório $r não encontrado: crie antes de atualizar o trust" >&2; continue; }
+  printf '"%s:ref:refs/heads/master",' "$prefixo"
 done | sed 's/,$//')"
 
 cat > /tmp/gha-apply-trust.json <<EOF
@@ -377,6 +381,21 @@ cat > /tmp/gha-apply-inline.json <<EOF
       ]
     },
     {
+      "Sid": "Mensageria",
+      "Effect": "Allow",
+      "Action": ["sns:*", "sqs:*"],
+      "Resource": [
+        "arn:aws:sns:us-east-1:${ACCOUNT_ID}:tech-challenge-*",
+        "arn:aws:sqs:us-east-1:${ACCOUNT_ID}:tech-challenge-*"
+      ]
+    },
+    {
+      "Sid": "PodsInlineRolePolicies",
+      "Effect": "Allow",
+      "Action": ["iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy"],
+      "Resource": "arn:aws:iam::${ACCOUNT_ID}:role/tech-challenge-*-pods"
+    },
+    {
       "Sid": "SsmContract",
       "Effect": "Allow",
       "Action": [
@@ -438,7 +457,7 @@ Os ARNs não são secretos (a proteção é o **trust** da role). Comuns a todos
 for r in $GH_REPOS; do
   gh variable set AWS_ROLE_ARN_APPLY --repo "${GH_OWNER}/${r}" --body "arn:aws:iam::${ACCOUNT_ID}:role/tech-challenge-gha-apply"
 done
-for r in tech-challenge-infra-k8s tech-challenge-infra-db tech-challenge-lambda; do
+for r in $GH_REPOS; do
   gh variable set TF_STATE_BUCKET --repo "${GH_OWNER}/${r}" --body "${STATE_BUCKET}"
   gh variable set TF_STATE_LOCK_TABLE --repo "${GH_OWNER}/${r}" --body "tech-challenge-tfstate-lock"
 done
@@ -701,7 +720,7 @@ gh secret set NEW_RELIC_LICENSE_KEY --repo "${GH_OWNER}/${APP}"
 | Nome | Tipo | infra-k8s | infra-db | app | lambda |
 |---|---|:-:|:-:|:-:|:-:|
 | `AWS_ROLE_ARN_APPLY` | variable | ✓ | ✓ | ✓ | ✓ |
-| `TF_STATE_BUCKET`, `TF_STATE_LOCK_TABLE` | variable | ✓ | ✓ | | ✓ |
+| `TF_STATE_BUCKET`, `TF_STATE_LOCK_TABLE` | variable | ✓ | ✓ | ✓ | ✓ |
 | `EKS_ADMIN_PRINCIPAL_ARNS` | variable (opcional) | ✓ | | | |
 | `NEW_RELIC_REGION` | variable (opcional) | ✓ | | ✓ | |
 | `NEW_RELIC_ALERT_EMAILS` | variable (opcional) | ✓ | | | |
@@ -715,6 +734,8 @@ gh secret set NEW_RELIC_LICENSE_KEY --repo "${GH_OWNER}/${APP}"
 | `DB_PASSWORD` | secret | | | ✓ | |
 | `OS_EMAIL_ACTION_TOKEN_SECRET` | secret | | | ✓ | |
 | `MAIL_USERNAME`, `MAIL_PASSWORD` | secret (opcional) | | | ✓ | |
+
+O `tech-challenge-execucao` usa `AWS_ROLE_ARN_APPLY`, `TF_STATE_BUCKET`, `TF_STATE_LOCK_TABLE`, `DB_PASSWORD` (própria), `DB_ROOT_PASSWORD`, `JWT_SECRET` e `NEW_RELIC_LICENSE_KEY`.
 
 Os **compartilhados** precisam ter o mesmo valor nos repositórios marcados. Divergência só aparece em runtime: job `rds-user-setup` falha (`DB_ROOT_PASSWORD`), token emitido pela Lambda rejeitado pelo PHP com 401 (`JWT_SECRET`) ou Lambda sem acesso ao banco, 503 (`LAMBDA_DB_PASSWORD`).
 

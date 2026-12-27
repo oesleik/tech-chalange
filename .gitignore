@@ -14,3 +14,9 @@ infra/env/backend-aws.hcl
 infra/env/backend-ministack.hcl
 crash.log
 lambda/*/node_modules/
+
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.backup
+terraform/.terraform.tfstate.lock.info
+terraform/tfplan

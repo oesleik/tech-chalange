@@ -84,7 +84,7 @@ Secrets e variables ficam no GitHub. Não entram no repositório.
 |---|---|
 | Role `tech-challenge-newrelic-integration` (`ReadOnlyAccess`) | API polling de métricas. Trust na conta AWS do New Relic com External ID = account id |
 | Vínculo `tech-challenge-aws` (`newrelic_cloud_aws_link_account`, modo `PULL`) | Conta AWS ligada ao New Relic usando a role acima |
-| Integrações `rds`, `ec2`, `lambda`, `api_gateway` | Polling de 300 s em `us-east-1` |
+| Integrações `rds`, `ec2`, `lambda`, `api_gateway`, `sqs` | Polling de 300 s em `us-east-1`. No SQS, só filas `tech-challenge-*` |
 | Firehose `tech-challenge-newrelic-logs` | Entrega logs do CloudWatch no endpoint de logs do New Relic |
 | Subscription filters (padrão vazio) | `/aws/apigateway/tech-challenge-api` (infra-k8s) e `/aws/lambda/tech-challenge-autenticacao` |
 | Bucket `tech-challenge-<conta>-newrelic-firehose` | Só entregas que falharam; expira em 7 dias |
@@ -159,9 +159,11 @@ Policy `tech-challenge` (um incidente por condição e alvo):
 | HPA: limitado no máximo de réplicas (`isLimited`, por HPA) | > 0 por 10 min | — |
 | RDS: CPU | > 80% por 15 min | — |
 | RDS: memória livre | < 30 MiB por 15 min | — |
+| Mensageria: DLQ com mensagens (`QueueSample`, por fila) | > 0 em 5 min | — |
 
 - Container em % do limit: só funciona porque todo container do chart tem limit em `values-aws.yaml`. Container sem limit não gera o atributo.
 - RDS: a instância pequena opera com cerca de 60 MiB livres (o buffer pool do MySQL ocupa o resto). Por isso o limiar de 30 MiB, e não um percentual.
+- DLQ: vale para toda fila `tech-challenge-<serviço>-dlq`. Uma DLQ fora desse padrão de nome fica sem alerta. O incidente fecha quando a fila esvazia.
 
 Notificação: variable `NEW_RELIC_ALERT_EMAILS` no GitHub, e-mails separados por vírgula. Com ela preenchida, o deploy cria destino e canal de e-mail e o workflow `tech-challenge`, que notifica abertura, reconhecimento e fechamento de incidentes da policy. Vazia, os incidentes só aparecem no New Relic.
 

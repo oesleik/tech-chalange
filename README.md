@@ -5,7 +5,7 @@
 
 API da oficina mecânica (clientes, veículos, peças, serviços, estoque e ordens de serviço). Este repositório tem o código PHP, o ambiente local (Docker Compose) e o chart Helm que publica a API no EKS.
 
-A solução está dividida em quatro repositórios:
+A solução está dividida em cinco repositórios:
 
 | Repositório | Papel |
 |---|---|
@@ -13,6 +13,7 @@ A solução está dividida em quatro repositórios:
 | [tech-challenge-infra-db](https://github.com/oesleik/tech-challenge-infra-db) | Amazon RDS MySQL |
 | **tech-chalange** (este) | Aplicação PHP (Helm no EKS) |
 | [tech-challenge-lambda](https://github.com/oesleik/tech-challenge-lambda) | Lambda de autenticação (`POST /autenticacao`) |
+| [tech-challenge-execucao](https://github.com/oesleik/tech-challenge-execucao) | Microserviço de Execução: fila de trabalho, início e fim do diagnóstico e do reparo |
 
 A divisão e o contrato entre eles estão no [ADR-013](./docs/adr/013-divisao-repositorios.md).
 
@@ -32,6 +33,7 @@ A divisão e o contrato entre eles estão no [ADR-013](./docs/adr/013-divisao-re
 - PHPUnit, php-cs-fixer, PHPStan, SonarCloud
 - OpenTelemetry (local) e agente PHP do New Relic (EKS)
 - GitHub Actions com OIDC
+- SNS e SQS para os eventos entre os microserviços ([catálogo](./docs/arch/eventos.md)), com o AWS Emulator no ambiente local
 
 ## Fases anteriores
 - Documentos de entregas das fases anteriores em [docs/entregas/](./docs/entregas/)
@@ -99,6 +101,7 @@ make help
 | Health check | http://localhost/health | `<api_gateway_url>/health` |
 | Swagger | http://localhost/docs/index.html | `<api_gateway_url>/docs/index.html` |
 | Autenticação (Lambda) | — | `POST <api_gateway_url>/autenticacao` ([OpenAPI](https://github.com/oesleik/tech-challenge-lambda/blob/master/docs/openapi.yaml)) |
+| AWS Emulator (SNS/SQS) | http://localhost:9297 | — |
 | phpMyAdmin | http://localhost:8080 | — |
 | MySQL (externo) | localhost:3306 | — |
 
@@ -122,6 +125,7 @@ tech-chalange/
 │   ├── php/php.ini             # Configurações customizadas do PHP
 │   └── mysql/init/             # Scripts SQL executados na criação do banco
 ├── charts/tech-challenge/      # Helm da aplicação (EKS)
+├── terraform/                  # Fila SQS, DLQ, assinatura e role dos pods
 ├── .github/workflows/          # CI, deploy e destroy
 ├── public/index.php            # Entry point da aplicação (Slim 4)
 └── src/                        # Classes da aplicação (namespace App\)
@@ -223,13 +227,14 @@ Destroy: lambda → app → infra-db → infra-k8s
 4. Espera o job `rds-user-setup`, roda as migrations e confere o rollout do nginx.
 5. Publica `/tech-challenge/app/image_tag`, que libera o deploy da Lambda e bloqueia o destroy do banco.
 
-O **Destroy** ([`destroy.yml`](.github/workflows/destroy.yml)) exige que a Lambda já tenha saído, remove o release Helm e o namespace e apaga `/tech-challenge/app/*`.
+O **Destroy** ([`destroy.yml`](.github/workflows/destroy.yml)) exige que a Lambda já tenha saído, remove o release Helm, o namespace e a fila SQS e apaga `/tech-challenge/app/*`.
 
 ### Variables e secrets
 
 | Tipo | Nome | Uso |
 |---|---|---|
 | Variable | `AWS_ROLE_ARN_APPLY` | Role OIDC de deploy/destroy |
+| Variable | `TF_STATE_BUCKET`, `TF_STATE_LOCK_TABLE` | State do Terraform (fila SQS) |
 | Variable | `NEW_RELIC_ENTITY_GUID` | (opcional) Deployment marker no APM |
 | Variable | `NEW_RELIC_REGION` | (opcional) `US` (padrão) ou `EU` |
 | Secret | `DB_PASSWORD` | Senha do `app_user` |

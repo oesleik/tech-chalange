@@ -6,3 +6,10 @@ services:
       sh -c "composer install && php-fpm"
     env_file:
       - .env
+
+  # O vendor é instalado pelo container php; reinicia até ele existir.
+  worker:
+    volumes:
+      - ./docker/php/php-dev.ini:/usr/local/etc/php/conf.d/custom.ini
+    env_file:
+      - .env
