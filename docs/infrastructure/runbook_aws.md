@@ -80,7 +80,7 @@ Pré-requisito: AWS CLI autenticado **na sua máquina** com permissão de IAM, e
 ```bash
 export ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 export GH_OWNER=oesleik
-export GH_REPOS="tech-challenge-infra-k8s tech-challenge-infra-db tech-chalange tech-challenge-lambda tech-challenge-execucao"
+export GH_REPOS="tech-challenge-infra-k8s tech-challenge-infra-db tech-chalange tech-challenge-lambda tech-challenge-execucao tech-challenge-orcamento tech-challenge-pagamento"
 export STATE_BUCKET="tech-challenge-${ACCOUNT_ID}-tfstate"
 export OIDC_PROVIDER_ARN="arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
 ```
@@ -98,16 +98,15 @@ aws iam create-open-id-connect-provider \
 
 ### Role apply (deploy e destroy na `master`)
 
-Trust: só `refs/heads/master` **e** só `deploy.yml` / `destroy.yml` dos quatro repositórios. Sem isso, qualquer workflow novo na `master` poderia assumir a role. Os CIs de PR não assumem role nenhuma.
+Trust: só `refs/heads/master` **e** só `deploy.yml` / `destroy.yml` dos repositórios de `GH_REPOS`. Sem isso, qualquer workflow novo na `master` poderia assumir a role. Os CIs de PR não assumem role nenhuma.
 
-Uma role só para os quatro repositórios é uma simplificação deliberada (projeto de estudos): o raio de impacto de um repositório comprometido é a conta inteira do projeto. O próximo passo natural seria uma role por repositório, com a policy restrita aos recursos dele ([ADR-013](../adr/013-divisao-repositorios.md)).
+O `sub` fixa cada repositório e a branch, e o `job_workflow_ref` fixa só o arquivo do workflow. Por isso o curinga fica apenas nele (nunca no `sub`). Repetir os repositórios nas duas condições estoura o limite de 2048 caracteres do trust.
+
+Uma role só para todos os repositórios é uma simplificação deliberada (projeto de estudos): o raio de impacto de um repositório comprometido é a conta inteira do projeto. O próximo passo natural seria uma role por repositório, com a policy restrita aos recursos dele ([ADR-013](../adr/013-divisao-repositorios.md)).
 
 A policy cobre o HCL atual (VPC, IAM de EKS/Lambda, EKS, ECR, API Gateway/NLB, RDS, Lambda, New Relic), o state dos três repositórios Terraform e o contrato SSM. O `Deny` no final impede o apply de apagar o próprio setup de OIDC.
 
 ```bash
-WORKFLOW_REFS="$(for r in $GH_REPOS; do for w in deploy destroy; do
-  printf '"%s/%s/.github/workflows/%s.yml@refs/heads/master",' "$GH_OWNER" "$r" "$w"
-done; done | sed 's/,$//')"
 # Repositórios novos usam IDs no sub (repo:dono@id/nome@id), então o prefixo vem do GitHub.
 # Todos os repositórios de GH_REPOS precisam existir antes.
 SUBS="$(for r in $GH_REPOS; do
@@ -129,8 +128,13 @@ cat > /tmp/gha-apply-trust.json <<EOF
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:job_workflow_ref": [${WORKFLOW_REFS}],
           "token.actions.githubusercontent.com:sub": [${SUBS}]
+        },
+        "StringLike": {
+          "token.actions.githubusercontent.com:job_workflow_ref": [
+            "${GH_OWNER}/*/.github/workflows/deploy.yml@refs/heads/master",
+            "${GH_OWNER}/*/.github/workflows/destroy.yml@refs/heads/master"
+          ]
         }
       }
     }
