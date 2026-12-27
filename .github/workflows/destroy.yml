@@ -1,7 +1,7 @@
 name: Destroy
 
 # Manual. Segundo da cadeia de destroy: lambda -> app -> infra-db -> infra-k8s.
-# Remove o release Helm e o namespace. A imagem no ECR some com o destroy do infra-k8s.
+# Remove o release Helm, o namespace e a fila SQS. A imagem no ECR some com o destroy do infra-k8s.
 on:
   workflow_dispatch:
     inputs:
@@ -21,6 +21,9 @@ permissions:
 env:
   AWS_REGION: us-east-1
   SSM_PREFIX: /tech-challenge
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_STATE_KEY: tech-challenge/app.tfstate
   K8S_NAMESPACE: tech-challenge
 
 jobs:
@@ -81,6 +84,27 @@ jobs:
           aws eks update-kubeconfig --name "$cluster" --region "${AWS_REGION}"
           helm uninstall tech-challenge --namespace "${K8S_NAMESPACE}" --wait --ignore-not-found
           kubectl delete namespace "${K8S_NAMESPACE}" --ignore-not-found --wait --timeout=5m
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      - name: Terraform destroy
+        working-directory: terraform
+        run: |
+          set -eu
+          terraform init \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=${TF_STATE_KEY}" \
+            -backend-config="region=${AWS_REGION}" \
+            -backend-config="dynamodb_table=${{ vars.TF_STATE_LOCK_TABLE }}" \
+            -backend-config="encrypt=true"
+          terraform destroy -auto-approve -var-file=env/aws.tfvars -no-color
 
       # Libera o destroy do infra-db e do infra-k8s.
       - name: Remove app contract

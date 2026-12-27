@@ -8,6 +8,7 @@ use App\Core\AppDatabase;
 use App\OrdemServico\Application\Gateway\OrdemServicoGatewayInterface;
 use App\OrdemServico\Domain\Entity\OrdemServico;
 use App\OrdemServico\Domain\Enum\SituacaoOrdemServicoEnum;
+use App\OrdemServico\Domain\Exception\SituacaoBloqueadaException;
 use App\OrdemServico\Domain\ValueObject\FiltroOrdemServico;
 
 final class OrdemServicoGateway implements OrdemServicoGatewayInterface {
@@ -41,6 +42,7 @@ final class OrdemServicoGateway implements OrdemServicoGatewayInterface {
                 WHEN 'Recebida' THEN 4
                 WHEN 'Aprovada' THEN 5
                 WHEN 'Rejeitada' THEN 6
+                WHEN 'Cancelada' THEN 7
                 ELSE 99
             END, data_solicitacao ASC";
 
@@ -76,7 +78,7 @@ final class OrdemServicoGateway implements OrdemServicoGatewayInterface {
         return $ordemServico->comId((int) $this->pdo->lastInsertId());
     }
 
-    public function atualizarSituacao(OrdemServico $ordemServico): OrdemServico {
+    public function atualizarSituacao(OrdemServico $ordemServico, SituacaoOrdemServicoEnum $situacaoAnterior): OrdemServico {
         $sql    = 'UPDATE ' . self::TABELA . ' SET situacao = ?, data_situacao = ?';
         $params = [
             $ordemServico->situacao()->value,
@@ -88,10 +90,21 @@ final class OrdemServicoGateway implements OrdemServicoGatewayInterface {
             $params[]  = $ordemServico->dataAprovacao()->format('Y-m-d H:i:s');
         }
 
-        $sql      .= ' WHERE id = ?';
-        $params[]  = $ordemServico->id();
+        if ($ordemServico->motivoCancelamento() !== null) {
+            $sql      .= ', motivo_cancelamento = ?';
+            $params[]  = $ordemServico->motivoCancelamento();
+        }
 
-        $this->pdo->prepare($sql)->execute($params);
+        $sql      .= ' WHERE id = ? AND situacao = ?';
+        $params[]  = $ordemServico->id();
+        $params[]  = $situacaoAnterior->value;
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+
+        if ($stmt->rowCount() === 0) {
+            throw new SituacaoBloqueadaException('A situação da ordem de serviço mudou. Consulte e tente de novo.');
+        }
 
         return $ordemServico;
     }
@@ -99,25 +112,6 @@ final class OrdemServicoGateway implements OrdemServicoGatewayInterface {
     public function atualizarValorTotal(int $id, float $valorTotal): void {
         $this->pdo->prepare('UPDATE ' . self::TABELA . ' SET valor_total = ? WHERE id = ?')
             ->execute([$valorTotal, $id]);
-    }
-
-    public function obterProximaNaFila(): ?OrdemServico {
-        // prioridade: aprovada → recebida
-        $stmt = $this->pdo->prepare(
-            'SELECT * FROM ' . self::TABELA . ' WHERE situacao = ? ORDER BY data_aprovacao ASC LIMIT 1'
-        );
-        $stmt->execute([SituacaoOrdemServicoEnum::APROVADA->value]);
-        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        if (!$row) {
-            $stmt = $this->pdo->prepare(
-                'SELECT * FROM ' . self::TABELA . ' WHERE situacao = ? ORDER BY data_solicitacao ASC LIMIT 1'
-            );
-            $stmt->execute([SituacaoOrdemServicoEnum::RECEBIDA->value]);
-            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-        }
-
-        return $row ? OrdemServicoMapper::paraEntidade($row) : null;
     }
 
     /** @return array{string, array<mixed>} */

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\OrdemServico\Application\UseCase;
 
+use App\Core\Mensageria\Evento;
+use App\Core\Mensageria\PublicadorEventosInterface;
 use App\OrdemServico\Application\Gateway\ItensOrdemServicoGatewayInterface;
 use App\OrdemServico\Application\Gateway\OrdemServicoGatewayInterface;
 use App\OrdemServico\Application\Metrics\OrdemServicoMetricsInterface;
@@ -32,7 +34,11 @@ final class CriarOrdemServicoUseCaseTest extends TestCase {
         $metrics = $this->createMock(OrdemServicoMetricsInterface::class);
         $metrics->expects($this->once())->method('registrarCriacao');
 
-        $resultado = new CriarOrdemServicoUseCase($gateway, $itensGateway, $metrics)->executar(
+        $publicador = $this->createMock(PublicadorEventosInterface::class);
+        $publicador->expects($this->once())->method('publicar')
+            ->with($this->callback(fn(Evento $e) => $e->tipo === 'os.criada' && $e->idOS === 1 && isset($e->dados['dataSolicitacao'])));
+
+        $resultado = new CriarOrdemServicoUseCase($gateway, $itensGateway, $metrics, $publicador)->executar(
             new CriarOrdemServicoInputDTO(idCliente: 10, idVeiculo: 20),
         );
 
@@ -59,7 +65,7 @@ final class CriarOrdemServicoUseCaseTest extends TestCase {
                 && $servicos[0]->quantidade() === 3),
         );
 
-        $resultado = new CriarOrdemServicoUseCase($gateway, $itensGateway, $this->createStub(OrdemServicoMetricsInterface::class))->executar(
+        $resultado = new CriarOrdemServicoUseCase($gateway, $itensGateway, $this->createStub(OrdemServicoMetricsInterface::class), $this->createStub(PublicadorEventosInterface::class))->executar(
             new CriarOrdemServicoInputDTO(
                 idCliente: 10,
                 idVeiculo: 20,

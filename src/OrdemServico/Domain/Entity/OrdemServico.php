@@ -19,6 +19,7 @@ final class OrdemServico {
         private DateTime $dataSolicitacao,
         private ?DateTime $dataAprovacao = null,
         ?DateTime $dataSituacao = null,
+        private ?string $motivoCancelamento = null,
     ) {
         // Sem data informada, a situação atual começou na solicitação.
         $this->dataSituacao = $dataSituacao ?? $dataSolicitacao;
@@ -56,6 +57,10 @@ final class OrdemServico {
         return $this->dataSituacao;
     }
 
+    public function motivoCancelamento(): ?string {
+        return $this->motivoCancelamento;
+    }
+
     public function comId(int $id): self {
         $clone = clone $this;
         $clone->id = $id;
@@ -66,6 +71,12 @@ final class OrdemServico {
         $clone = clone $this;
         $clone->situacao = $situacao;
         $clone->dataSituacao = $dataSituacao;
+        return $clone;
+    }
+
+    public function comMotivoCancelamento(string $motivo): self {
+        $clone = clone $this;
+        $clone->motivoCancelamento = $motivo;
         return $clone;
     }
 

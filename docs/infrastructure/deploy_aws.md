@@ -12,7 +12,7 @@ A solução está dividida em quatro repositórios, cada um com seus workflows d
 |---|---|---|
 | [tech-challenge-infra-k8s](https://github.com/oesleik/tech-challenge-infra-k8s) | VPC, EKS, ECR, NLB interno, API Gateway + VPC Link, metrics-server, New Relic | `tech-challenge/infra-k8s.tfstate` |
 | [tech-challenge-infra-db](https://github.com/oesleik/tech-challenge-infra-db) | RDS MySQL `tech-challenge-mysql` em sub-redes privadas | `tech-challenge/infra-db.tfstate` |
-| tech-chalange (este) | Imagem no ECR, release Helm (PHP-FPM, Nginx, HPA, job `rds-user-setup`), migrations | — (Helm) |
+| tech-chalange (este) | Imagem no ECR, release Helm (PHP-FPM, Nginx, HPA, job `rds-user-setup`), migrations | `tech-challenge/app.tfstate` (fila SQS) |
 | [tech-challenge-lambda](https://github.com/oesleik/tech-challenge-lambda) | Lambda `autenticacao` e rota `POST /autenticacao` | `tech-challenge/lambda.tfstate` |
 
 Os repositórios trocam valores pelo **SSM Parameter Store** em `/tech-challenge/*`: quem cria publica (`network/*`, `eks/*`, `db/*`...), quem depende lê. O bucket S3 e a tabela DynamoDB do state são bootstrap e permanecem após os destroys.
@@ -40,6 +40,8 @@ Antes de executar qualquer workflow, confira o [Runbook AWS](./runbook_aws.md) e
 Deploy:  infra-k8s → infra-db → app → lambda
 Destroy: lambda → app → infra-db → infra-k8s
 ```
+
+O `tech-challenge-execucao` tem deploy próprio, depois do infra-db, e o destroy dele vem antes do infra-db. O `tech-challenge-orcamento` e o `tech-challenge-pagamento` só dependem do infra-k8s.
 
 Cada workflow confere o contrato SSM antes de começar. Fora de ordem, ele aborta com uma mensagem dizendo qual repositório rodar antes (por exemplo, `/tech-challenge/db/address não existe. Rode o Deploy do tech-challenge-infra-db antes.`).
 

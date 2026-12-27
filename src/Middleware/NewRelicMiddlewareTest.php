@@ -201,6 +201,12 @@ final class RecordingNewRelicAgent implements NewRelicAgentInterface {
         return $this->loaded;
     }
 
+    public function startBackgroundTransaction(string $name): void {
+        $this->nameTransaction($name);
+    }
+
+    public function endTransaction(bool $ignorar = false): void {}
+
     public function nameTransaction(string $name): void {
         $this->transactions[] = $name;
     }

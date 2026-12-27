@@ -21,6 +21,20 @@ final class SituacaoOrdemServicoEnumTest extends TestCase {
         $this->assertTrue(SituacaoOrdemServicoEnum::AGUARDANDO_APROVACAO->podeAlterarSituacao(SituacaoOrdemServicoEnum::REJEITADA));
     }
 
+    public function testSoPodeCancelarAntesDaExecucao(): void {
+        $permitidas = array_filter(SituacaoOrdemServicoEnum::cases(), fn($s) => $s->podeAlterarSituacao(SituacaoOrdemServicoEnum::CANCELADA));
+
+        $this->assertSame(['Recebida', 'EmDiagnostico', 'AguardandoAprovacao', 'Aprovada'], array_values(array_column($permitidas, 'value')));
+        $this->assertTrue(SituacaoOrdemServicoEnum::CANCELADA->podeAlterarSituacao(SituacaoOrdemServicoEnum::ENTREGUE));
+        $this->assertTrue(SituacaoOrdemServicoEnum::CANCELADA->estaFinalizada());
+    }
+
+    public function testSoPodeExecutarOrdemAprovada(): void {
+        $this->assertTrue(SituacaoOrdemServicoEnum::APROVADA->podeAlterarSituacao(SituacaoOrdemServicoEnum::EM_EXECUCAO));
+        $this->assertFalse(SituacaoOrdemServicoEnum::RECEBIDA->podeAlterarSituacao(SituacaoOrdemServicoEnum::EM_EXECUCAO));
+        $this->assertFalse(SituacaoOrdemServicoEnum::EM_DIAGNOSTICO->podeAlterarSituacao(SituacaoOrdemServicoEnum::EM_EXECUCAO));
+    }
+
     public function testPodeAlterarDeFinalizadaParaEntregue(): void {
         $this->assertTrue(SituacaoOrdemServicoEnum::FINALIZADA->podeAlterarSituacao(SituacaoOrdemServicoEnum::ENTREGUE));
     }
@@ -53,6 +67,6 @@ final class SituacaoOrdemServicoEnumTest extends TestCase {
 
         $this->assertContains('Recebida', $valores);
         $this->assertContains('Entregue', $valores);
-        $this->assertCount(8, $valores);
+        $this->assertCount(9, $valores);
     }
 }

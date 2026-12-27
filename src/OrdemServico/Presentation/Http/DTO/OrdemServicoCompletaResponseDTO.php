@@ -32,6 +32,8 @@ final class OrdemServicoCompletaResponseDTO {
         public readonly array $pecas,
         #[OA\Property(type: 'array', items: new OA\Items(ref: ServicoOrdemServicoResponseDTO::class))]
         public readonly array $servicos,
+        #[OA\Property(nullable: true)]
+        public readonly ?string $motivo_cancelamento = null,
     ) {}
 
     public static function fromOutputDTO(ObterOrdemServicoOutputDTO $output): self {
@@ -47,6 +49,7 @@ final class OrdemServicoCompletaResponseDTO {
             data_aprovacao: $os->dataAprovacao()?->format('Y-m-d H:i:s'),
             pecas: array_map(PecaOrdemServicoResponseDTO::fromEntity(...), $output->pecas),
             servicos: array_map(ServicoOrdemServicoResponseDTO::fromEntity(...), $output->servicos),
+            motivo_cancelamento: $os->motivoCancelamento(),
         );
     }
 }

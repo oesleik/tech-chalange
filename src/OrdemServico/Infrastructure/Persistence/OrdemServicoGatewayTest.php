@@ -7,6 +7,7 @@ namespace Tests\OrdemServico\Infrastructure\Persistence;
 use App\Core\AppDatabase;
 use App\OrdemServico\Domain\Entity\OrdemServico;
 use App\OrdemServico\Domain\Enum\SituacaoOrdemServicoEnum;
+use App\OrdemServico\Domain\Exception\SituacaoBloqueadaException;
 use App\OrdemServico\Domain\ValueObject\FiltroOrdemServico;
 use App\OrdemServico\Infrastructure\Persistence\OrdemServicoGateway;
 use DateTime;
@@ -102,9 +103,10 @@ final class OrdemServicoGatewayTest extends TestCase {
 
     public function testAtualizarSituacaoIncluiDataAprovacaoQuandoPresente(): void {
         $stmt = $this->createMock(PDOStatement::class);
+        $stmt->method('rowCount')->willReturn(1);
         $stmt->expects($this->once())
             ->method('execute')
-            ->with($this->callback(fn(array $params) => count($params) === 4));
+            ->with($this->callback(fn(array $params) => count($params) === 5));
 
         $pdo = $this->createMock(AppDatabase::class);
         $pdo->expects($this->once())
@@ -113,17 +115,19 @@ final class OrdemServicoGatewayTest extends TestCase {
             ->willReturn($stmt);
 
         $os = new OrdemServico(1, 10, 20, SituacaoOrdemServicoEnum::APROVADA, 0, new DateTime(), new DateTime());
-        new OrdemServicoGateway($pdo)->atualizarSituacao($os);
+        new OrdemServicoGateway($pdo)->atualizarSituacao($os, SituacaoOrdemServicoEnum::AGUARDANDO_APROVACAO);
     }
 
     public function testAtualizarSituacaoGravaDataSituacao(): void {
         $stmt = $this->createMock(PDOStatement::class);
+        $stmt->method('rowCount')->willReturn(1);
         $stmt->expects($this->once())
             ->method('execute')
             ->with([
                 SituacaoOrdemServicoEnum::EM_DIAGNOSTICO->value,
                 '2024-01-05 08:00:00',
                 1,
+                SituacaoOrdemServicoEnum::RECEBIDA->value,
             ]);
 
         $pdo = $this->createMock(AppDatabase::class);
@@ -131,7 +135,7 @@ final class OrdemServicoGatewayTest extends TestCase {
 
         $os = new OrdemServico(1, 10, 20, SituacaoOrdemServicoEnum::RECEBIDA, 0, new DateTime('2024-01-01 10:00:00'))
             ->comSituacao(SituacaoOrdemServicoEnum::EM_DIAGNOSTICO, new DateTime('2024-01-05 08:00:00'));
-        new OrdemServicoGateway($pdo)->atualizarSituacao($os);
+        new OrdemServicoGateway($pdo)->atualizarSituacao($os, SituacaoOrdemServicoEnum::RECEBIDA);
     }
 
     public function testAtualizarValorTotalExecutaUpdate(): void {
@@ -144,33 +148,30 @@ final class OrdemServicoGatewayTest extends TestCase {
         new OrdemServicoGateway($pdo)->atualizarValorTotal(1, 99.9);
     }
 
-    public function testObterProximaNaFilaPriorizaAprovadaSobreRecebida(): void {
+    public function testAtualizarSituacaoGravaMotivoDoCancelamento(): void {
         $stmt = $this->createMock(PDOStatement::class);
-        $stmt->method('fetch')->willReturn($this->linha());
+        $stmt->method('rowCount')->willReturn(1);
+        $stmt->expects($this->once())->method('execute')
+            ->with($this->callback(fn(array $params) => in_array('desistiu', $params, true)));
 
         $pdo = $this->createMock(AppDatabase::class);
-        $pdo->expects($this->once())->method('prepare')->willReturn($stmt);
+        $pdo->method('prepare')->with($this->stringContains('motivo_cancelamento = ?'))->willReturn($stmt);
 
-        $os = new OrdemServicoGateway($pdo)->obterProximaNaFila();
-
-        $this->assertNotNull($os);
+        $os = new OrdemServico(1, 10, 20, SituacaoOrdemServicoEnum::CANCELADA, 0, new DateTime(), motivoCancelamento: 'desistiu');
+        new OrdemServicoGateway($pdo)->atualizarSituacao($os, SituacaoOrdemServicoEnum::RECEBIDA);
     }
 
-    public function testObterProximaNaFilaCaiParaRecebidaQuandoNaoHaAprovada(): void {
-        $stmtAprovada = $this->createMock(PDOStatement::class);
-        $stmtAprovada->method('fetch')->willReturn(false);
-
-        $stmtRecebida = $this->createMock(PDOStatement::class);
-        $stmtRecebida->method('fetch')->willReturn($this->linha());
-
+    public function testAtualizarSituacaoFalhaQuandoOutroProcessoAlterouAntes(): void {
+        $stmt = $this->createMock(PDOStatement::class);
+        $stmt->method('rowCount')->willReturn(0);
         $pdo = $this->createMock(AppDatabase::class);
-        $pdo->expects($this->exactly(2))
-            ->method('prepare')
-            ->willReturnOnConsecutiveCalls($stmtAprovada, $stmtRecebida);
+        $pdo->method('prepare')->willReturn($stmt);
 
-        $os = new OrdemServicoGateway($pdo)->obterProximaNaFila();
-
-        $this->assertNotNull($os);
+        $this->expectException(SituacaoBloqueadaException::class);
+        new OrdemServicoGateway($pdo)->atualizarSituacao(
+            new OrdemServico(1, 10, 20, SituacaoOrdemServicoEnum::EM_EXECUCAO, 0, new DateTime()),
+            SituacaoOrdemServicoEnum::APROVADA,
+        );
     }
 
     /** @return array<string, mixed> */

@@ -9,6 +9,17 @@ final class NewRelicAgent implements NewRelicAgentInterface {
         return extension_loaded('newrelic');
     }
 
+    // Um worker é um processo só: sem abrir e fechar a transação, nada é enviado até ele encerrar.
+    public function startBackgroundTransaction(string $name): void {
+        $this->invoke('newrelic_start_transaction', (string) ini_get('newrelic.appname'));
+        $this->invoke('newrelic_background_job', true);
+        $this->nameTransaction($name);
+    }
+
+    public function endTransaction(bool $ignorar = false): void {
+        $this->invoke('newrelic_end_transaction', $ignorar);
+    }
+
     public function nameTransaction(string $name): void {
         $this->invoke('newrelic_name_transaction', $name);
     }

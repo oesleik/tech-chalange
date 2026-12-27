@@ -78,14 +78,11 @@ $app->group('', function (RouteCollectorProxy $group): void {
     $group->group("/ordens-servico", function (RouteCollectorProxy $group): void {
         $group->get("/", App\OrdemServico\Presentation\Http\Router\ListarOrdensServicoRouter::class);
         $group->post("/", App\OrdemServico\Presentation\Http\Router\CriarOrdemServicoRouter::class);
-        $group->get("/proxima", App\OrdemServico\Presentation\Http\Router\ObterProximaOrdemServicoRouter::class);
         $group->get("/{id:[0-9]+}", App\OrdemServico\Presentation\Http\Router\ObterOrdemServicoRouter::class);
 
-        $group->put("/{id:[0-9]+}/em-diagnostico", [App\OrdemServico\Presentation\Http\Router\AtualizarSituacaoRouter::class, "atualizarParaEmDiagnostico"]);
         $group->put("/{id:[0-9]+}/aguardando-aprovacao", [App\OrdemServico\Presentation\Http\Router\AtualizarSituacaoRouter::class, "atualizarParaAguardandoAprovacao"]);
-        $group->put("/{id:[0-9]+}/em-execucao", [App\OrdemServico\Presentation\Http\Router\AtualizarSituacaoRouter::class, "atualizarParaEmExecucao"]);
-        $group->put("/{id:[0-9]+}/finalizada", [App\OrdemServico\Presentation\Http\Router\AtualizarSituacaoRouter::class, "atualizarParaFinalizada"]);
         $group->put("/{id:[0-9]+}/entregue", [App\OrdemServico\Presentation\Http\Router\AtualizarSituacaoRouter::class, "atualizarParaEntregue"]);
+        $group->put("/{id:[0-9]+}/cancelada", [App\OrdemServico\Presentation\Http\Router\AtualizarSituacaoRouter::class, "atualizarParaCancelada"]);
 
         $group->post("/{id:[0-9]+}/pecas", [App\OrdemServico\Presentation\Http\Router\EditarItensOrdemServicoRouter::class, "adicionarPecas"]);
         $group->put("/{id:[0-9]+}/pecas", [App\OrdemServico\Presentation\Http\Router\EditarItensOrdemServicoRouter::class, "atualizarPecas"]);

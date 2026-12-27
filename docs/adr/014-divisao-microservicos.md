@@ -17,7 +17,7 @@ Dividir a aplicação em quatro serviços:
 | Serviço | Responsabilidade | Banco |
 |---|---|---|
 | OS | Abertura, itens, situação e histórico da OS. Também mantém clientes, veículos, peças e estoque | MySQL (atual) |
-| Execução | Fila de trabalho e registro de início e fim do diagnóstico e do reparo | A definir |
+| Execução | Fila de trabalho e registro de início e fim do diagnóstico e do reparo | MySQL (mesma instância, com banco e usuário próprios) |
 | Orçamento | Geração, envio e aprovação ou rejeição do orçamento | NoSQL |
 | Pagamento | Cobrança e integração com o Mercado Pago | A definir |
 
@@ -58,5 +58,5 @@ Por enquanto o estoque não vira um serviço. Assim, a aprovação da OS e a bai
 
 ## Pendências
 
-- Escolher o banco NoSQL do Orçamento e os bancos da Execução e do Pagamento.
+- Escolher o banco NoSQL do Orçamento e o banco do Pagamento.
 - Complementar o [ADR-013](013-divisao-repositorios.md) com os novos repositórios e a ordem de deploy.

@@ -35,7 +35,7 @@ services:
       - .:/var/www/html # mesmo volume do Nginx
       - vendor:/var/www/html/vendor
       - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini # configurações extras
-    environment:
+    environment: &php_environment
       - DB_HOST=mysql
       - DB_PORT=3306
       - DB_DATABASE=${DB_DATABASE:-app_db}
@@ -67,11 +67,74 @@ services:
       - NEW_RELIC_APP_NAME=${NEW_RELIC_APP_NAME:-tech-challenge-local}
       - NEW_RELIC_LICENSE_KEY=${NEW_RELIC_LICENSE_KEY:-}
       - NEW_RELIC_LOG_FORWARDING=${NEW_RELIC_LOG_FORWARDING:-true}
+      - SNS_TOPIC_ARN=${SNS_TOPIC_ARN:-arn:aws:sns:us-east-1:000000000000:tech-challenge-os}
+      - SQS_QUEUE_URL=${SQS_QUEUE_URL:-http://aws:9297/000000000000/tech-challenge-os}
+      - AWS_REGION=${AWS_REGION:-us-east-1}
+      - AWS_ENDPOINT_URL=http://aws:9297 # emulador local
+      - AWS_ACCESS_KEY_ID=local
+      - AWS_SECRET_ACCESS_KEY=local
     depends_on:
       mysql:
         condition: service_healthy
     networks:
       - app_network
+
+  # --------------------------------------------------
+  # Worker — consome a fila SQS da OS
+  # Recria tópico, fila e assinatura ao subir, porque o emulador guarda tudo em memória.
+  # --------------------------------------------------
+  worker:
+    image: tech-challenge_php:ci
+    container_name: app_worker
+    restart: unless-stopped
+    command: sh -c "php src/cmd/criar-mensageria-local.php && exec php src/cmd/worker.php"
+    volumes:
+      - .:/var/www/html
+      - vendor:/var/www/html/vendor
+    environment: *php_environment
+    depends_on:
+      mysql:
+        condition: service_healthy
+      php:
+        condition: service_started
+      aws:
+        condition: service_healthy
+    networks:
+      - app_network
+
+  # --------------------------------------------------
+  # AWS Emulator — SNS e SQS locais, compartilhados com os outros microserviços
+  # O emulador só atende HTTPS com certificado de localhost. O proxy expõe HTTP na rede do
+  # Docker, para a aplicação não precisar de configuração de TLS só para o ambiente local.
+  # --------------------------------------------------
+  aws-emulator:
+    image: tech-challenge-aws-emulator
+    build: ./docker/aws-emulator
+    container_name: app_aws_emulator
+    restart: unless-stopped
+    command: ["--auth", "off", "--telemetry", "off"]
+    mem_limit: 2g
+    networks:
+      - app_network
+
+  aws:
+    image: nginx:latest
+    container_name: app_aws
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9297:9297" # aws --endpoint-url http://localhost:9297 sqs list-queues
+    volumes:
+      - ./docker/aws-emulator/proxy.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:9297/__admin/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    depends_on:
+      - aws-emulator
+    networks:
+      - app_network
+      - mensageria
 
   # --------------------------------------------------
   # MySQL 9 — Banco de Dados
@@ -215,4 +278,8 @@ volumes:
 # ------------------------------------------------------
 networks:
   app_network:
+    driver: bridge
+  # Só o emulador fica aqui: os outros microserviços entram nela para usar SNS e SQS.
+  mensageria:
+    name: tech-challenge-mensageria
     driver: bridge

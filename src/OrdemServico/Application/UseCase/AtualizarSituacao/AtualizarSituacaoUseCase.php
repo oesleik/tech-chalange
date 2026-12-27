@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\OrdemServico\Application\UseCase\AtualizarSituacao;
 
+use App\Core\Mensageria\Evento;
+use App\Core\Mensageria\PublicadorEventosInterface;
 use App\OrdemServico\Application\Gateway\OrdemServicoGatewayInterface;
 use App\OrdemServico\Application\Metrics\OrdemServicoMetricsInterface;
 use App\OrdemServico\Domain\Entity\OrdemServico;
+use App\OrdemServico\Domain\Enum\SituacaoOrdemServicoEnum;
 use App\OrdemServico\Domain\Exception\OrdemServicoNaoEncontradaException;
 use App\OrdemServico\Domain\Exception\SituacaoBloqueadaException;
 use DateTime;
@@ -19,6 +22,7 @@ final class AtualizarSituacaoUseCase implements AtualizarSituacaoUseCaseInterfac
         private readonly OrdemServicoGatewayInterface $gateway,
         private readonly OrdemServicoMetricsInterface $metrics,
         private readonly ClockInterface $clock,
+        private readonly PublicadorEventosInterface $publicador,
     ) {}
 
     public function executar(AtualizarSituacaoInputDTO $input): OrdemServico {
@@ -30,6 +34,9 @@ final class AtualizarSituacaoUseCase implements AtualizarSituacaoUseCaseInterfac
         }
 
         if ($ordemServico->situacao() === $input->novaSituacao) {
+            // Publica de novo: a tentativa anterior pode ter gravado e falhado ao publicar.
+            $this->publicarSituacao($ordemServico);
+
             return $ordemServico;
         }
 
@@ -49,7 +56,11 @@ final class AtualizarSituacaoUseCase implements AtualizarSituacaoUseCaseInterfac
             $ordemServico = $ordemServico->comDataAprovacao(clone $agora);
         }
 
-        $ordemServico = $this->gateway->atualizarSituacao($ordemServico);
+        if ($input->motivoCancelamento !== null) {
+            $ordemServico = $ordemServico->comMotivoCancelamento($input->motivoCancelamento);
+        }
+
+        $ordemServico = $this->gateway->atualizarSituacao($ordemServico, $anterior->situacao());
 
         $this->metrics->registrarTransicao(
             $anterior->situacao(),
@@ -57,7 +68,31 @@ final class AtualizarSituacaoUseCase implements AtualizarSituacaoUseCaseInterfac
             $this->milissegundosEntre($anterior->dataSituacao(), $agora),
         );
 
+        $this->publicarSituacao($ordemServico);
+
         return $ordemServico;
+    }
+
+    private function publicarSituacao(OrdemServico $ordemServico): void {
+        $tipo = match ($ordemServico->situacao()) {
+            SituacaoOrdemServicoEnum::AGUARDANDO_APROVACAO => 'os.aguardando_aprovacao',
+            SituacaoOrdemServicoEnum::APROVADA             => 'os.aprovada',
+            SituacaoOrdemServicoEnum::REJEITADA            => 'os.rejeitada',
+            SituacaoOrdemServicoEnum::CANCELADA            => 'os.cancelada',
+            default                                        => null,
+        };
+
+        if ($tipo === null) {
+            return;
+        }
+
+        $dados = match ($ordemServico->situacao()) {
+            SituacaoOrdemServicoEnum::APROVADA  => ['dataAprovacao' => $ordemServico->dataAprovacao()?->format(DATE_ATOM)],
+            SituacaoOrdemServicoEnum::CANCELADA => ['motivo' => $ordemServico->motivoCancelamento()],
+            default                             => [],
+        };
+
+        $this->publicador->publicar(new Evento($tipo, $ordemServico->id(), $dados));
     }
 
     // As datas são gravadas sem fuso. Mantém o fuso padrão do PHP, o mesmo usado na leitura.

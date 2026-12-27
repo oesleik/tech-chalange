@@ -49,7 +49,7 @@ Isso não cobre todos os casos. Se uma OS aprovada voltar para orçamento e o "O
 
 O worker só apaga a mensagem depois de gravar o resultado e publicar os eventos gerados. Se algo falhar antes disso, o SQS entrega a mensagem de novo. Nesse caso, o handler precisa publicar os eventos mesmo que os dados já estejam gravados.
 
-Depois de 5 tentativas, a mensagem vai para a DLQ. O worker não lê a DLQ: ela gera um alarme, alguém investiga e reenvia a mensagem.
+Depois de 5 tentativas, a mensagem vai para a DLQ. O worker não lê a DLQ: ela gera um alerta no New Relic, alguém investiga e reenvia a mensagem.
 
 ### Sem outbox por enquanto
 
@@ -77,6 +77,6 @@ Quando a ação começa por uma requisição HTTP, o serviço grava no banco e d
 - Os dados ficam consistentes com algum atraso entre os serviços.
 - Um tópico novo exige deploy da infra antes do serviço.
 
-## Pendências
+## Ambiente local
 
-- Validar o emulador da AWS no ambiente local.
+O AWS Emulator oficial roda no Docker Compose deste repositório e atendeu ao que usamos: filtro por tipo, entrega sem envelope do SNS e DLQ. Ele guarda tudo em memória, então cada worker recria a própria fila ao subir.

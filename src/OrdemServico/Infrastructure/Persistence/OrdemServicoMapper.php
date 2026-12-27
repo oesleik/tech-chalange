@@ -24,6 +24,7 @@ final class OrdemServicoMapper {
             dataSituacao: isset($linha['data_situacao'])
                 ? new DateTime($linha['data_situacao'])
                 : null,
+            motivoCancelamento: $linha['motivo_cancelamento'] ?? null,
         );
     }
 }
