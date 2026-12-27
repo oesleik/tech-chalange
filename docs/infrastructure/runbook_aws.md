@@ -1,6 +1,6 @@
 # Runbook: bootstrap AWS real + GitHub Actions (Terraform)
 
-Passos **manuais via CLI** que o Terraform **não** cria (e nenhum Destroy apaga): state remoto + OIDC do GitHub Actions. Valem para os quatro repositórios ([ADR-013](../adr/013-divisao-repositorios.md)):
+Passos **manuais via CLI** que o Terraform **não** cria (e nenhum Destroy apaga): state remoto + OIDC do GitHub Actions. Valem para todos os repositórios ([ADR-013](../adr/013-divisao-repositorios.md) e [ADR-014](../adr/014-divisao-microservicos.md)):
 
 | Repositório | State |
 |---|---|
@@ -8,8 +8,11 @@ Passos **manuais via CLI** que o Terraform **não** cria (e nenhum Destroy apaga
 | `oesleik/tech-challenge-infra-db` | `tech-challenge/infra-db.tfstate` |
 | `oesleik/tech-chalange` | — (só Helm) |
 | `oesleik/tech-challenge-lambda` | `tech-challenge/lambda.tfstate` |
+| `oesleik/tech-challenge-execucao` | `tech-challenge/execucao.tfstate` |
+| `oesleik/tech-challenge-orcamento` | `tech-challenge/orcamento.tfstate` |
+| `oesleik/tech-challenge-pagamento` | `tech-challenge/pagamento.tfstate` |
 
-O CI de PR de cada repositório só faz validação estática (`terraform validate`, `helm lint`, testes), **sem** assumir role na AWS. Subir o ambiente: **Actions -> Deploy** em cada repositório, na ordem infra-k8s → infra-db → app → lambda (role **apply**, branch `master`). Parar o custo: **Actions -> Destroy** na ordem inversa (digite `destroy`). Procedimento completo no [guia de deploy](./deploy_aws.md).
+O CI de PR de cada repositório só faz validação estática (`terraform validate`, `helm lint`, testes), **sem** assumir role na AWS. Subir o ambiente: **Actions -> Deploy** em cada repositório, na ordem infra-k8s → infra-db → app e microserviços → lambda (role **apply**, branch `master`). Parar o custo: **Actions -> Destroy** na ordem inversa (digite `destroy`). Procedimento completo no [guia de deploy](./deploy_aws.md).
 
 ---
 
@@ -18,7 +21,7 @@ O CI de PR de cada repositório só faz validação estática (`terraform valida
 | Recurso | Onde é configurado |
 |---|---|
 | Bucket S3 + tabela DynamoDB (state/lock) | CLI (setup) |
-| IdP `token.actions.githubusercontent.com` + role `gha-apply` (única, compartilhada pelos 4 repos) | CLI (setup) |
+| IdP `token.actions.githubusercontent.com` + role `gha-apply` (única, compartilhada por todos os repositórios) | CLI (setup) |
 | Grupo IAM `tech-challenge-devs` (acesso AWS dos devs) | CLI (setup) |
 | Access entries EKS dos devs | Deploy do **infra-k8s** (variable `EKS_ADMIN_PRINCIPAL_ARNS`) |
 | Variables do Actions (`TF_STATE_*`, `AWS_ROLE_ARN_APPLY`...) | `gh variable set` em cada repositório ([tabela](#variables-e-secrets-por-repositório)) |
@@ -696,14 +699,17 @@ Cada ARN ganha `AmazonEKSClusterAdminPolicy` no cluster inteiro (`terraform/eks.
 # gh secret set sem --body pede o valor no terminal; para os compartilhados,
 # gere o valor uma vez e passe com --body para não digitar diferente.
 APP=tech-chalange; DB=tech-challenge-infra-db; LAMBDA=tech-challenge-lambda; K8S=tech-challenge-infra-k8s
+EXECUCAO=tech-challenge-execucao; ORCAMENTO=tech-challenge-orcamento; PAGAMENTO=tech-challenge-pagamento
 
 DB_ROOT_PASSWORD="$(openssl rand -base64 36 | tr -d '/+=')"
-for r in $DB $APP; do gh secret set DB_ROOT_PASSWORD --repo "${GH_OWNER}/${r}" --body "$DB_ROOT_PASSWORD"; done
+for r in $DB $APP $EXECUCAO; do gh secret set DB_ROOT_PASSWORD --repo "${GH_OWNER}/${r}" --body "$DB_ROOT_PASSWORD"; done
 
 JWT_SECRET="$(openssl rand -base64 48)"
 LAMBDA_DB_PASSWORD="$(openssl rand -base64 24 | tr -d '/+=')"
-for r in $APP $LAMBDA; do
+for r in $APP $LAMBDA $EXECUCAO $ORCAMENTO $PAGAMENTO; do
   gh secret set JWT_SECRET --repo "${GH_OWNER}/${r}" --body "$JWT_SECRET"
+done
+for r in $APP $LAMBDA; do
   gh secret set LAMBDA_DB_PASSWORD --repo "${GH_OWNER}/${r}" --body "$LAMBDA_DB_PASSWORD"
 done
 unset DB_ROOT_PASSWORD JWT_SECRET LAMBDA_DB_PASSWORD
@@ -714,32 +720,33 @@ done
 for s in NEW_RELIC_ACCOUNT_ID NEW_RELIC_API_KEY NEW_RELIC_LICENSE_KEY; do
   gh secret set "$s" --repo "${GH_OWNER}/${K8S}"
 done
-gh secret set NEW_RELIC_LICENSE_KEY --repo "${GH_OWNER}/${APP}"
+gh secret set DB_PASSWORD --repo "${GH_OWNER}/${EXECUCAO}"
+for r in $APP $EXECUCAO $ORCAMENTO $PAGAMENTO; do
+  gh secret set NEW_RELIC_LICENSE_KEY --repo "${GH_OWNER}/${r}"
+done
 ```
 
 ---
 
 ## Variables e secrets por repositório
 
-| Nome | Tipo | infra-k8s | infra-db | app | lambda |
-|---|---|:-:|:-:|:-:|:-:|
-| `AWS_ROLE_ARN_APPLY` | variable | ✓ | ✓ | ✓ | ✓ |
-| `TF_STATE_BUCKET`, `TF_STATE_LOCK_TABLE` | variable | ✓ | ✓ | ✓ | ✓ |
-| `EKS_ADMIN_PRINCIPAL_ARNS` | variable (opcional) | ✓ | | | |
-| `NEW_RELIC_REGION` | variable (opcional) | ✓ | | ✓ | |
-| `NEW_RELIC_ALERT_EMAILS` | variable (opcional) | ✓ | | | |
-| `NEW_RELIC_ENTITY_GUID` | variable (opcional) | | | ✓ | |
-| `NEW_RELIC_ACCOUNT_ID` | secret | ✓ | | | |
-| `NEW_RELIC_API_KEY` | secret | ✓ | | opcional (marker) | |
-| `NEW_RELIC_LICENSE_KEY` | secret | ✓ | | ✓ | |
-| `DB_ROOT_PASSWORD` | secret, **compartilhado** | | ✓ | ✓ | |
-| `JWT_SECRET` | secret, **compartilhado** | | | ✓ | ✓ |
-| `LAMBDA_DB_PASSWORD` | secret, **compartilhado** | | | ✓ | ✓ |
-| `DB_PASSWORD` | secret | | | ✓ | |
-| `OS_EMAIL_ACTION_TOKEN_SECRET` | secret | | | ✓ | |
-| `MAIL_USERNAME`, `MAIL_PASSWORD` | secret (opcional) | | | ✓ | |
-
-O `tech-challenge-execucao` usa `AWS_ROLE_ARN_APPLY`, `TF_STATE_BUCKET`, `TF_STATE_LOCK_TABLE`, `DB_PASSWORD` (própria), `DB_ROOT_PASSWORD`, `JWT_SECRET` e `NEW_RELIC_LICENSE_KEY`.
+| Nome | Tipo | infra-k8s | infra-db | app | lambda | execucao | orcamento | pagamento |
+|---|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| `AWS_ROLE_ARN_APPLY` | variable | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `TF_STATE_BUCKET`, `TF_STATE_LOCK_TABLE` | variable | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `EKS_ADMIN_PRINCIPAL_ARNS` | variable (opcional) | ✓ | | | | | | |
+| `NEW_RELIC_REGION` | variable (opcional) | ✓ | | ✓ | | | | |
+| `NEW_RELIC_ALERT_EMAILS` | variable (opcional) | ✓ | | | | | | |
+| `NEW_RELIC_ENTITY_GUID` | variable (opcional) | | | ✓ | | | | |
+| `NEW_RELIC_ACCOUNT_ID` | secret | ✓ | | | | | | |
+| `NEW_RELIC_API_KEY` | secret | ✓ | | opcional (marker) | | | | |
+| `NEW_RELIC_LICENSE_KEY` | secret | ✓ | | ✓ | | ✓ | ✓ | ✓ |
+| `DB_ROOT_PASSWORD` | secret, **compartilhado** | | ✓ | ✓ | | ✓ | | |
+| `JWT_SECRET` | secret, **compartilhado** | | | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `LAMBDA_DB_PASSWORD` | secret, **compartilhado** | | | ✓ | ✓ | | | |
+| `DB_PASSWORD` | secret (valor próprio em cada um) | | | ✓ | | ✓ | | |
+| `OS_EMAIL_ACTION_TOKEN_SECRET` | secret | | | ✓ | | | | |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | secret (opcional) | | | ✓ | | | | |
 
 Os **compartilhados** precisam ter o mesmo valor nos repositórios marcados. Divergência só aparece em runtime: job `rds-user-setup` falha (`DB_ROOT_PASSWORD`), token emitido pela Lambda rejeitado pelo PHP com 401 (`JWT_SECRET`) ou Lambda sem acesso ao banco, 503 (`LAMBDA_DB_PASSWORD`).
 
@@ -747,7 +754,7 @@ Os **compartilhados** precisam ter o mesmo valor nos repositórios marcados. Div
 
 ## Derrubar tudo (evitar custos)
 
-O item caro é o **control plane EKS** enquanto o cluster existir. Rode **Actions -> Destroy** (confirm = `destroy`) em cada repositório, na ordem **lambda → app → infra-db → infra-k8s**. Cada um recusa rodar enquanto um dependente ainda estiver de pé (parâmetros SSM em `/tech-challenge/<escopo>`). Detalhes no [guia de deploy](./deploy_aws.md#6-parar-a-infraestrutura-e-evitar-custos).
+O item caro é o **control plane EKS** enquanto o cluster existir. Rode **Actions -> Destroy** (confirm = `destroy`) em cada repositório, na ordem **lambda → app e microserviços → infra-db → infra-k8s**. Cada um recusa rodar enquanto um dependente ainda estiver de pé (parâmetros SSM em `/tech-challenge/<escopo>`). Detalhes no [guia de deploy](./deploy_aws.md#6-parar-a-infraestrutura-e-evitar-custos).
 
 Conferir sobras: EKS, RDS, NLB, ENIs da Lambda (levam alguns minutos para sumir) e parâmetros SSM:
 

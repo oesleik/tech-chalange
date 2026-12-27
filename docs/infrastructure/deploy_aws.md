@@ -41,7 +41,7 @@ Deploy:  infra-k8s → infra-db → app → lambda
 Destroy: lambda → app → infra-db → infra-k8s
 ```
 
-O `tech-challenge-execucao` tem deploy próprio, depois do infra-db, e o destroy dele vem antes do infra-db.
+O `tech-challenge-execucao` tem deploy próprio, depois do infra-db, e o destroy dele vem antes do infra-db. O `tech-challenge-orcamento` e o `tech-challenge-pagamento` só dependem do infra-k8s.
 
 Cada workflow confere o contrato SSM antes de começar. Fora de ordem, ele aborta com uma mensagem dizendo qual repositório rodar antes (por exemplo, `/tech-challenge/db/address não existe. Rode o Deploy do tech-challenge-infra-db antes.`).
 

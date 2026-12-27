@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// Consome a fila SQS do serviço até receber SIGTERM/SIGINT.
+// Consome a fila SQS do serviço até receber SIGTERM, SIGINT ou SIGQUIT.
 
 use App\Infrastructure\Mensageria\ConsumidorFila;
 use App\Core\ServiceContainerBuilder;
@@ -23,6 +23,7 @@ $encerrar = function () use (&$parar): void {
 pcntl_async_signals(true);
 pcntl_signal(SIGTERM, $encerrar);
 pcntl_signal(SIGINT, $encerrar);
+pcntl_signal(SIGQUIT, $encerrar); // sinal de parada da imagem php:fpm
 
 while (!$parar) {
     $consumidor->processarLote();
