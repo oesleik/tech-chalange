@@ -86,7 +86,7 @@ final class EditarItensOrdemServicoController {
         $output = $this->obterUseCase->executar($id);
 
         if ($output->ordemServico->situacao()->estaFinalizada()) {
-            throw new InvalidArgumentException('A ordem de serviço já está finalizada.');
+            throw new InvalidArgumentException('A ordem de serviço já está finalizada ou cancelada.');
         }
     }
 }

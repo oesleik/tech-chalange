@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\OrdemServico\Application\UseCase\CriarOrdemServico;
 
+use App\Core\Mensageria\Evento;
+use App\Core\Mensageria\PublicadorEventosInterface;
 use App\OrdemServico\Application\Gateway\ItensOrdemServicoGatewayInterface;
 use App\OrdemServico\Application\Gateway\OrdemServicoGatewayInterface;
 use App\OrdemServico\Application\Metrics\OrdemServicoMetricsInterface;
@@ -18,6 +20,7 @@ final class CriarOrdemServicoUseCase implements CriarOrdemServicoUseCaseInterfac
         private readonly OrdemServicoGatewayInterface $gateway,
         private readonly ItensOrdemServicoGatewayInterface $itensGateway,
         private readonly OrdemServicoMetricsInterface $metrics,
+        private readonly PublicadorEventosInterface $publicador,
     ) {}
 
     public function executar(CriarOrdemServicoInputDTO $input): OrdemServico {
@@ -61,6 +64,10 @@ final class CriarOrdemServicoUseCase implements CriarOrdemServicoUseCaseInterfac
         }
 
         $this->metrics->registrarCriacao();
+
+        $this->publicador->publicar(new Evento('os.criada', $ordemServico->id(), [
+            'dataSolicitacao' => $ordemServico->dataSolicitacao()->format(DATE_ATOM),
+        ]));
 
         return $ordemServico;
     }

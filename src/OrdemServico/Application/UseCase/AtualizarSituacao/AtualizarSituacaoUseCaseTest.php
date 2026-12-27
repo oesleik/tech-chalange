@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\OrdemServico\Application\UseCase;
 
+use App\Core\Mensageria\Evento;
+use App\Core\Mensageria\PublicadorEventosInterface;
 use App\OrdemServico\Application\Gateway\OrdemServicoGatewayInterface;
 use App\OrdemServico\Application\Metrics\OrdemServicoMetricsInterface;
 use App\OrdemServico\Application\UseCase\AtualizarSituacao\AtualizarSituacaoInputDTO;
@@ -16,6 +18,7 @@ use DateTime;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
 
@@ -124,10 +127,61 @@ final class AtualizarSituacaoUseCaseTest extends TestCase {
         );
     }
 
+    #[DataProvider('situacoesCanceladas')]
+    public function testCancelaEPublicaComMotivo(OrdemServico $os, int $gravacoes): void {
+        $gateway = $this->createMock(OrdemServicoGatewayInterface::class);
+        $gateway->method('buscarPorId')->willReturn($os);
+        $gateway->expects($this->exactly($gravacoes))->method('atualizarSituacao')->willReturnArgument(0);
+
+        $publicador = $this->createMock(PublicadorEventosInterface::class);
+        $publicador->expects($this->once())->method('publicar')
+            ->with($this->callback(fn(Evento $e) => $e->tipo === 'os.cancelada' && $e->dados === ['motivo' => 'desistiu']));
+
+        $resultado = $this->useCase($gateway, publicador: $publicador)
+            ->executar(new AtualizarSituacaoInputDTO(1, SituacaoOrdemServicoEnum::CANCELADA, 'desistiu'));
+
+        $this->assertSame('desistiu', $resultado->motivoCancelamento());
+    }
+
+    /** @return iterable<string, array{OrdemServico, int}> */
+    public static function situacoesCanceladas(): iterable {
+        yield 'aprovada' => [new OrdemServico(1, 10, 20, SituacaoOrdemServicoEnum::APROVADA, 0, new DateTime()), 1];
+        yield 'já cancelada, publica de novo' => [new OrdemServico(1, 10, 20, SituacaoOrdemServicoEnum::CANCELADA, 0, new DateTime(), motivoCancelamento: 'desistiu'), 0];
+    }
+
+    public function testCancelamentoExigeMotivo(): void {
+        $this->expectException(InvalidArgumentException::class);
+        new AtualizarSituacaoInputDTO(1, SituacaoOrdemServicoEnum::CANCELADA);
+    }
+
+    #[DataProvider('eventosPorSituacao')]
+    public function testPublicaEventoDaNovaSituacao(SituacaoOrdemServicoEnum $atual, SituacaoOrdemServicoEnum $nova, ?string $tipo): void {
+        $gateway = $this->createStub(OrdemServicoGatewayInterface::class);
+        $gateway->method('buscarPorId')->willReturn(new OrdemServico(1, 10, 20, $atual, 0, new DateTime()));
+        $gateway->method('atualizarSituacao')->willReturnArgument(0);
+
+        $publicador = $this->createMock(PublicadorEventosInterface::class);
+        $publicador->expects($tipo === null ? $this->never() : $this->once())
+            ->method('publicar')
+            ->with($this->callback(fn(Evento $e) => $e->tipo === $tipo && $e->idOS === 1));
+
+        $this->useCase($gateway, publicador: $publicador)->executar(new AtualizarSituacaoInputDTO(1, $nova));
+    }
+
+    /** @return iterable<string, array{SituacaoOrdemServicoEnum, SituacaoOrdemServicoEnum, ?string}> */
+    public static function eventosPorSituacao(): iterable {
+        yield 'aguardando aprovação' => [SituacaoOrdemServicoEnum::EM_DIAGNOSTICO, SituacaoOrdemServicoEnum::AGUARDANDO_APROVACAO, 'os.aguardando_aprovacao'];
+        yield 'aprovada' => [SituacaoOrdemServicoEnum::AGUARDANDO_APROVACAO, SituacaoOrdemServicoEnum::APROVADA, 'os.aprovada'];
+        yield 'aprovada de novo, após falha ao publicar' => [SituacaoOrdemServicoEnum::APROVADA, SituacaoOrdemServicoEnum::APROVADA, 'os.aprovada'];
+        yield 'rejeitada' => [SituacaoOrdemServicoEnum::AGUARDANDO_APROVACAO, SituacaoOrdemServicoEnum::REJEITADA, 'os.rejeitada'];
+        yield 'sem evento' => [SituacaoOrdemServicoEnum::RECEBIDA, SituacaoOrdemServicoEnum::EM_DIAGNOSTICO, null];
+    }
+
     private function useCase(
         OrdemServicoGatewayInterface $gateway,
         ?OrdemServicoMetricsInterface $metrics = null,
         ?DateTimeImmutable $agora = null,
+        ?PublicadorEventosInterface $publicador = null,
     ): AtualizarSituacaoUseCase {
         $clock = $this->createStub(ClockInterface::class);
         $clock->method('now')->willReturn($agora ?? new DateTimeImmutable());
@@ -136,6 +190,7 @@ final class AtualizarSituacaoUseCaseTest extends TestCase {
             $gateway,
             $metrics ?? $this->createStub(OrdemServicoMetricsInterface::class),
             $clock,
+            $publicador ?? $this->createStub(PublicadorEventosInterface::class),
         );
     }
 }

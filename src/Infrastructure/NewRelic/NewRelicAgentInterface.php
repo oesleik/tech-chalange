@@ -7,6 +7,10 @@ namespace App\Infrastructure\NewRelic;
 interface NewRelicAgentInterface {
     public function isLoaded(): bool;
 
+    public function startBackgroundTransaction(string $name): void;
+
+    public function endTransaction(bool $ignorar = false): void;
+
     public function nameTransaction(string $name): void;
 
     public function addCustomParameter(string $key, string|int|float|bool $value): void;

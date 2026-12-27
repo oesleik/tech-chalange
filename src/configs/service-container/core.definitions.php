@@ -13,6 +13,9 @@ use App\Core\Config\EmailConfig;
 use App\Core\Email\EmailService;
 use App\Core\Infrastructure\Persistence\DbConnectionInterface;
 use App\Core\Infrastructure\Persistence\DatabaseConnection;
+use App\Core\Mensageria\EventoHandlerInterface;
+use App\Core\Mensageria\PublicadorEventosInterface;
+use App\Infrastructure\Mensageria\SnsPublicadorEventos;
 use App\Core\Presentation\Http\JsonPresenter;
 use App\Core\Presentation\Http\PresenterInterface;
 use App\Veiculos\Application\Gateway\VeiculoGatewayInterface;
@@ -24,6 +27,7 @@ use App\Servicos\Infrastructure\Persistence\ServicoGateway;
 use App\Clientes\Application\Gateway\ClienteGatewayInterface;
 use App\Clientes\Infrastructure\Persistence\ClienteGateway;
 use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Log\LoggerInterface;
 use Slim\Psr7\Factory\ResponseFactory;
 use App\Clientes\Application\UseCase\CriarCliente\CriarClienteUseCaseInterface;
 use App\Clientes\Application\UseCase\CriarCliente\CriarClienteUseCase;
@@ -55,6 +59,7 @@ use App\Estoque\Presentation\Http\Controller\RegistrarBaixaEstoqueControllerInte
 use App\Estoque\Presentation\Http\Controller\RegistrarBaixaEstoqueController;
 use App\Estoque\Presentation\Http\Controller\ConsultarEstoquePorPecaControllerInterface;
 use App\Estoque\Presentation\Http\Controller\ConsultarEstoquePorPecaController;
+use App\OrdemServico\Application\EventHandler\ExecucaoEventoHandler;
 use App\OrdemServico\Application\Gateway\ItensOrdemServicoGatewayInterface;
 use App\OrdemServico\Application\Gateway\OrdemServicoGatewayInterface;
 use App\OrdemServico\Application\UseCase\AtualizarSituacao\AtualizarSituacaoUseCase;
@@ -75,8 +80,6 @@ use App\OrdemServico\Application\UseCase\ListarOrdensServico\ListarOrdensServico
 use App\OrdemServico\Application\UseCase\ListarOrdensServico\ListarOrdensServicoUseCaseInterface;
 use App\OrdemServico\Application\UseCase\ObterOrdemServico\ObterOrdemServicoUseCase;
 use App\OrdemServico\Application\UseCase\ObterOrdemServico\ObterOrdemServicoUseCaseInterface;
-use App\OrdemServico\Application\UseCase\ObterProximaOrdemServico\ObterProximaOrdemServicoUseCase;
-use App\OrdemServico\Application\UseCase\ObterProximaOrdemServico\ObterProximaOrdemServicoUseCaseInterface;
 use App\OrdemServico\Infrastructure\Email\EnviarOrcamentoEmailGateway;
 use App\OrdemServico\Infrastructure\Persistence\ItensOrdemServicoGateway;
 use App\OrdemServico\Infrastructure\Persistence\OrdemServicoGateway;
@@ -89,7 +92,6 @@ use App\OrdemServico\Presentation\Http\Controller\EditarItensOrdemServicoControl
 use App\OrdemServico\Presentation\Http\Controller\EnviarOrcamentoOrdemServicoEmailController;
 use App\OrdemServico\Presentation\Http\Controller\ListarOrdensServicoController;
 use App\OrdemServico\Presentation\Http\Controller\ObterOrdemServicoController;
-use App\OrdemServico\Presentation\Http\Controller\ObterProximaOrdemServicoController;
 use App\OrdemServico\Presentation\Http\Controller\RelatoriosOrdemServicoController;
 
 return [
@@ -200,13 +202,10 @@ return [
         $c->get(OrdemServicoGatewayInterface::class),
         $c->get(ItensOrdemServicoGatewayInterface::class),
         $c->get(OrdemServicoMetricsInterface::class),
+        $c->get(PublicadorEventosInterface::class),
     ),
     ListarOrdensServicoUseCaseInterface::class => fn(\DI\Container $c) => new ListarOrdensServicoUseCase($c->get(OrdemServicoGatewayInterface::class)),
     ObterOrdemServicoUseCaseInterface::class => fn(\DI\Container $c) => new ObterOrdemServicoUseCase(
-        $c->get(OrdemServicoGatewayInterface::class),
-        $c->get(ItensOrdemServicoGatewayInterface::class),
-    ),
-    ObterProximaOrdemServicoUseCaseInterface::class => fn(\DI\Container $c) => new ObterProximaOrdemServicoUseCase(
         $c->get(OrdemServicoGatewayInterface::class),
         $c->get(ItensOrdemServicoGatewayInterface::class),
     ),
@@ -214,6 +213,7 @@ return [
         $c->get(OrdemServicoGatewayInterface::class),
         $c->get(OrdemServicoMetricsInterface::class),
         $c->get(ClockInterface::class),
+        $c->get(PublicadorEventosInterface::class),
     ),
     EditarPecasOrdemServicoUseCaseInterface::class => fn(\DI\Container $c) => new EditarPecasOrdemServicoUseCase(
         $c->get(OrdemServicoGatewayInterface::class),
@@ -249,11 +249,6 @@ return [
         $c->get(ObterOrdemServicoUseCaseInterface::class),
         $c->get(PresenterInterface::class),
     ),
-    ObterProximaOrdemServicoController::class => fn(\DI\Container $c) => new ObterProximaOrdemServicoController(
-        $c->get(ObterProximaOrdemServicoUseCaseInterface::class),
-        $c->get(PresenterInterface::class),
-        $c->get(App\Core\Config\AppConfig::class),
-    ),
     AtualizarSituacaoController::class => fn(\DI\Container $c) => new AtualizarSituacaoController(
         $c->get(AtualizarSituacaoUseCaseInterface::class),
         $c->get(PresenterInterface::class),
@@ -283,6 +278,18 @@ return [
         $c->get(ItensOrdemServicoGatewayInterface::class),
         $c->get(PresenterInterface::class),
     ),
+
+    // Mensageria. Região, credenciais e endpoint vêm das variáveis padrão da AWS.
+    PublicadorEventosInterface::class => DI\get(SnsPublicadorEventos::class),
+    EventoHandlerInterface::class => DI\get(ExecucaoEventoHandler::class),
+    AsyncAws\Sns\SnsClient::class => fn() => new AsyncAws\Sns\SnsClient(),
+    AsyncAws\Sqs\SqsClient::class => fn() => new AsyncAws\Sqs\SqsClient(),
+    LoggerInterface::class => function () {
+        $logger = new Monolog\Logger('app');
+        App\Infrastructure\Logging\StderrLogHandler::attach($logger);
+
+        return $logger;
+    },
 
     NewRelicAgentInterface::class => fn() => new NewRelicAgent(),
 

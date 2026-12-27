@@ -13,6 +13,7 @@ enum SituacaoOrdemServicoEnum: string {
     case EM_EXECUCAO = 'EmExecucao';
     case FINALIZADA = 'Finalizada';
     case ENTREGUE = 'Entregue';
+    case CANCELADA = 'Cancelada';
 
     public function getFormattedValue(): string {
         return match ($this) {
@@ -24,6 +25,7 @@ enum SituacaoOrdemServicoEnum: string {
             self::EM_EXECUCAO          => 'em execução',
             self::FINALIZADA           => 'finalizada',
             self::ENTREGUE             => 'entregue',
+            self::CANCELADA            => 'cancelada',
         };
     }
 
@@ -33,9 +35,11 @@ enum SituacaoOrdemServicoEnum: string {
             self::AGUARDANDO_APROVACAO => [self::RECEBIDA, self::EM_DIAGNOSTICO, self::APROVADA, self::REJEITADA, self::EM_EXECUCAO],
             self::APROVADA             => [self::AGUARDANDO_APROVACAO],
             self::REJEITADA            => [self::AGUARDANDO_APROVACAO],
-            self::EM_EXECUCAO          => [self::RECEBIDA, self::EM_DIAGNOSTICO, self::APROVADA],
+            self::EM_EXECUCAO          => [self::APROVADA],
             self::FINALIZADA           => [self::EM_EXECUCAO],
-            self::ENTREGUE             => [self::FINALIZADA, self::REJEITADA],
+            self::ENTREGUE             => [self::FINALIZADA, self::REJEITADA, self::CANCELADA],
+            // Só antes do início da execução (ADR-015).
+            self::CANCELADA            => [self::RECEBIDA, self::EM_DIAGNOSTICO, self::AGUARDANDO_APROVACAO, self::APROVADA],
             default                    => [],
         };
 
@@ -46,8 +50,9 @@ enum SituacaoOrdemServicoEnum: string {
         return in_array($this, [self::APROVADA, self::REJEITADA], true);
     }
 
+    /** Não aceita mais alteração de itens. */
     public function estaFinalizada(): bool {
-        return in_array($this, [self::FINALIZADA, self::ENTREGUE], true);
+        return in_array($this, [self::FINALIZADA, self::ENTREGUE, self::CANCELADA], true);
     }
 
     public static function values(): array {
